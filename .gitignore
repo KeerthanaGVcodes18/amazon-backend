@@ -1,0 +1,4 @@
+node_modules/
+data/amazon.sqlite3
+data/amazon.sqlite3-*
+data/nosql/

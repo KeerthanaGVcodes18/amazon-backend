@@ -1,0 +1,347 @@
+openapi: 3.0.3
+info:
+  title: Amazon-style Backend API
+  version: 1.0.0
+  description: >
+    Reference e-commerce backend. User/order/payment data lives in SQL
+    (SQLite). Product catalog metadata lives in a file-system-based NoSQL
+    document store (db/filestore.js), exposed here via POST (create),
+    PUT (create-or-replace), GET (read), and DELETE.
+servers:
+  - url: http://localhost:3000
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Product:
+      type: object
+      properties:
+        id: { type: string, example: p-echo-dot-5 }
+        title: { type: string, example: Echo Dot (5th Gen) }
+        description: { type: string }
+        category: { type: string, example: Electronics }
+        brand: { type: string, example: Amazon }
+        price: { type: number, example: 49.99 }
+        stock: { type: integer, example: 120 }
+        images: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        attributes: { type: object, additionalProperties: true }
+    ProductInput:
+      type: object
+      required: [title, price, stock]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        category: { type: string }
+        brand: { type: string }
+        price: { type: number }
+        stock: { type: integer }
+        images: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        attributes: { type: object, additionalProperties: true }
+    Address:
+      type: object
+      properties:
+        id: { type: string }
+        line1: { type: string }
+        line2: { type: string }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
+        country: { type: string }
+        is_default: { type: integer, example: 1 }
+    AddressInput:
+      type: object
+      required: [line1, city, state, zip, country]
+      properties:
+        line1: { type: string, example: "221B Baker St" }
+        line2: { type: string }
+        city: { type: string, example: Athani }
+        state: { type: string, example: Karnataka }
+        zip: { type: string, example: "591304" }
+        country: { type: string, example: IN }
+        isDefault: { type: boolean, example: true }
+    OrderInput:
+      type: object
+      required: [addressId, items]
+      properties:
+        addressId: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [productId, quantity]
+            properties:
+              productId: { type: string, example: p-echo-dot-5 }
+              quantity: { type: integer, example: 1 }
+    PaymentInput:
+      type: object
+      required: [orderId, method]
+      properties:
+        orderId: { type: string }
+        method: { type: string, enum: [CARD, UPI, COD], example: CARD }
+
+paths:
+  /auth/register:
+    post:
+      tags: [Authorization]
+      summary: Register a new user (writes to SQL users table)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, example: Asha }
+                email: { type: string, example: asha@example.com }
+                password: { type: string, example: secret123 }
+      responses:
+        '201': { description: User created, returns JWT }
+        '409': { description: Email already registered }
+
+  /auth/login:
+    post:
+      tags: [Authorization]
+      summary: Log in and receive a JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: Returns JWT }
+        '401': { description: Invalid credentials }
+
+  /auth/me:
+    get:
+      tags: [Authorization]
+      summary: Get the current authorized user's profile
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Current user profile }
+        '401': { description: Missing or invalid token }
+
+  /products/search:
+    get:
+      tags: [Products]
+      summary: Search the product catalog (reads NoSQL file store)
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: category
+          schema: { type: string }
+        - in: query
+          name: minPrice
+          schema: { type: number }
+        - in: query
+          name: maxPrice
+          schema: { type: number }
+        - in: query
+          name: inStockOnly
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Matching products
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/Product' }
+
+  /products/{id}:
+    get:
+      tags: [Products]
+      summary: Get one product by id (NoSQL get)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Product found }
+        '404': { description: Not found }
+    put:
+      tags: [Products]
+      summary: Create-or-replace a product at a known id (NoSQL put)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '200': { description: Product replaced/created }
+    delete:
+      tags: [Products]
+      summary: Delete a product
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Not found }
+
+  /products/{id}/availability:
+    get:
+      tags: [Products]
+      summary: Check stock availability for a requested quantity
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: quantity
+          schema: { type: integer, default: 1 }
+      responses:
+        '200': { description: Availability info }
+        '404': { description: Not found }
+
+  /products:
+    post:
+      tags: [Products]
+      summary: Create a new product with an auto-generated id (NoSQL post)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '201': { description: Product created }
+
+  /addresses:
+    get:
+      tags: [Addresses]
+      summary: List the current user's addresses (SQL)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: List of addresses }
+    post:
+      tags: [Addresses]
+      summary: Add a new address (SQL insert)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddressInput' }
+      responses:
+        '201': { description: Address created }
+
+  /addresses/{id}:
+    put:
+      tags: [Addresses]
+      summary: Update an existing address (SQL update)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddressInput' }
+      responses:
+        '200': { description: Address updated }
+        '404': { description: Not found }
+    delete:
+      tags: [Addresses]
+      summary: Delete an address
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Not found }
+
+  /orders:
+    post:
+      tags: [Orders]
+      summary: Place an order (checks NoSQL stock, writes SQL order + items, patches NoSQL stock)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+      responses:
+        '201': { description: Order placed }
+        '409': { description: Insufficient stock }
+    get:
+      tags: [Orders]
+      summary: List the current user's orders (SQL)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: List of orders }
+
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Get one order with its items and latest payment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Order detail }
+        '404': { description: Not found }
+
+  /payments:
+    post:
+      tags: [Payments]
+      summary: Process a mock payment for an order (SQL insert + status update)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentInput' }
+      responses:
+        '201': { description: Payment succeeded, order CONFIRMED }
+        '402': { description: Payment declined, order PAYMENT_FAILED }
+
+  /payments/{orderId}:
+    get:
+      tags: [Payments]
+      summary: Get payment history for an order
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orderId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: List of payments for the order }
